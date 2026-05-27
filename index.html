@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Chord Explorer</title>
+<meta name="description" content="Interactive circle of fifths — tap chords, hear them play, explore fingerings">
+<meta name="application-name" content="Chord Explorer">
+<meta name="theme-color" content="#0c0c10">
+
+<!-- PWA manifest -->
+<link rel="manifest" href="manifest.json">
+
+<!-- iOS PWA -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chords">
+
+<!-- iOS touch icons (Safari uses these for home screen) -->
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="apple-touch-icon" sizes="57x57"   href="icons/icon-57.png">
+<link rel="apple-touch-icon" sizes="60x60"   href="icons/icon-60.png">
+<link rel="apple-touch-icon" sizes="72x72"   href="icons/icon-72.png">
+<link rel="apple-touch-icon" sizes="76x76"   href="icons/icon-76.png">
+<link rel="apple-touch-icon" sizes="114x114" href="icons/icon-114.png">
+<link rel="apple-touch-icon" sizes="120x120" href="icons/icon-120.png">
+<link rel="apple-touch-icon" sizes="144x144" href="icons/icon-144.png">
+<link rel="apple-touch-icon" sizes="152x152" href="icons/icon-152.png">
+<link rel="apple-touch-icon" sizes="167x167" href="icons/icon-167.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
+
+<!-- Favicon -->
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/icon-16.png">
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<!-- Register service worker -->
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+</script>
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0c0c10;
+  --surface:#16161d;
+  --surface2:#1e1e28;
+  --border:rgba(255,255,255,0.08);
+  --border2:rgba(255,255,255,0.14);
+  --text:#f2f2f5;
+  --muted:#888896;
+  --accent:#a78bfa;
+  --accent2:#7c3aed;
+  --major:#a78bfa;
+  --minor:#38bdf8;
+  --dom7:#fbbf24;
+  --dim:#f87171;
+  --sheet-radius:20px;
+  --font:'DM Sans',system-ui,sans-serif;
+  --mono:'DM Mono',monospace;
+}
+html,body{height:100%;overflow:hidden}
+body{
+  background:var(--bg);
+  font-family:var(--font);
+  color:var(--text);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  -webkit-tap-highlight-color:transparent;
+  user-select:none;
+  /* Safe area for Dynamic Island / notch / home indicator */
+  padding-top:env(safe-area-inset-top);
+  padding-left:env(safe-area-inset-left);
+  padding-right:env(safe-area-inset-right);
+}
+
+/* ── skip link ── */
+.skip-link{
+  position:absolute;left:-9999px;top:auto;
+  background:var(--accent);color:#000;
+  padding:8px 16px;border-radius:6px;
+  font-size:14px;font-weight:600;z-index:9999;
+}
+.skip-link:focus{left:16px;top:16px}
+
+/* ── header ── */
+header{
+  width:100%;padding:16px 20px 8px;
+  display:flex;align-items:center;justify-content:space-between;
+  flex-shrink:0;
+}
+.wordmark{
+  font-size:13px;font-weight:600;letter-spacing:0.06em;
+  color:var(--accent);text-transform:uppercase;
+}
+.hint-pill{
+  font-size:11px;font-weight:500;letter-spacing:0.04em;
+  color:var(--muted);
+  background:rgba(255,255,255,0.05);
+  border:1px solid var(--border);
+  border-radius:100px;padding:4px 10px;
+}
+
+/* ── main canvas ── */
+main{
+  flex:1;width:100%;
+  display:flex;flex-direction:column;align-items:center;
+  justify-content:center;
+  min-height:0;
+  padding:4px 8px;
+}
+.canvas-wrap{
+  position:relative;
+  width:min(90vw,90vh,520px);
+  height:min(90vw,90vh,520px);
+  flex-shrink:0;
+}
+svg{width:100%;height:100%;overflow:visible;touch-action:none}
+
+/* ── chord nodes ── */
+.chord-node{cursor:pointer;outline:none}
+.chord-node:focus-visible .focus-ring{opacity:1}
+.focus-ring{opacity:0;transition:opacity 0.15s}
+.chord-circle{transition:opacity 0.18s ease}
+.chord-node.dimmed .chord-circle{opacity:0.15}
+.chord-node.dimmed .node-label{opacity:0.15}
+.node-label{
+  font-family:var(--font);font-weight:600;
+  dominant-baseline:central;text-anchor:middle;
+  pointer-events:none;fill:var(--text);
+  transition:opacity 0.18s;
+}
+.glow-ring{transition:opacity 0.2s}
+
+/* ── info bar ── */
+.info-bar{
+  flex-shrink:0;width:100%;
+  padding:8px 20px 12px;
+  text-align:center;min-height:56px;
+}
+.chord-name{
+  font-size:clamp(1.1rem,4vw,1.5rem);
+  font-weight:600;letter-spacing:-0.01em;
+  color:var(--text);min-height:1.7rem;
+  transition:color 0.2s;
+}
+.next-chords{
+  font-size:11px;font-weight:500;letter-spacing:0.05em;
+  color:var(--muted);margin-top:2px;min-height:14px;
+}
+
+/* ── legend ── */
+.legend{
+  flex-shrink:0;
+  display:flex;gap:14px;flex-wrap:wrap;
+  justify-content:center;
+  padding:0 16px 14px;
+}
+.leg{display:flex;align-items:center;gap:5px;font-size:10px;font-weight:500;letter-spacing:0.08em;color:var(--muted);text-transform:uppercase}
+.leg-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+
+/* ── BOTTOM SHEET ── */
+.sheet-overlay{
+  position:fixed;inset:0;z-index:100;
+  background:rgba(0,0,0,0);
+  pointer-events:none;
+  transition:background 0.28s ease;
+}
+.sheet-overlay.open{
+  background:rgba(0,0,0,0.6);
+  pointer-events:all;
+}
+.sheet{
+  position:absolute;bottom:0;left:0;right:0;
+  background:var(--surface);
+  border-radius:var(--sheet-radius) var(--sheet-radius) 0 0;
+  border-top:1px solid var(--border2);
+  display:flex;flex-direction:column;
+  max-height:78vh;
+  transform:translateY(100%);
+  transition:transform 0.32s cubic-bezier(0.32,0.72,0,1);
+  will-change:transform;
+}
+.sheet-overlay.open .sheet{transform:translateY(0)}
+
+/* drag handle */
+.sheet-handle{
+  flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;
+  padding:10px 0 0;cursor:grab;
+}
+.sheet-handle-bar{
+  width:36px;height:4px;border-radius:2px;
+  background:rgba(255,255,255,0.15);
+}
+
+/* sheet header */
+.sheet-header{
+  flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:10px 20px 0;
+}
+.sheet-chord-name{
+  font-size:1.25rem;font-weight:600;letter-spacing:-0.02em;
+  color:var(--text);
+}
+.sheet-type-badge{
+  font-size:10px;font-weight:600;letter-spacing:0.08em;
+  text-transform:uppercase;
+  padding:3px 8px;border-radius:100px;
+  margin-left:8px;
+  vertical-align:middle;
+}
+.badge-major{background:rgba(167,139,250,0.15);color:var(--major)}
+.badge-minor{background:rgba(56,189,248,0.15);color:var(--minor)}
+.badge-dom7{background:rgba(251,191,36,0.15);color:var(--dom7)}
+.badge-dim{background:rgba(248,113,113,0.15);color:var(--dim)}
+
+.sheet-close{
+  width:32px;height:32px;border-radius:50%;
+  border:1px solid var(--border2);
+  background:rgba(255,255,255,0.05);
+  color:var(--muted);font-size:16px;line-height:1;
+  cursor:pointer;display:flex;align-items:center;justify-content:center;
+  transition:background 0.15s,color 0.15s;
+  flex-shrink:0;
+}
+.sheet-close:hover,.sheet-close:focus-visible{background:rgba(255,255,255,0.1);color:var(--text);outline:2px solid var(--accent);outline-offset:2px}
+
+/* breadcrumb */
+.sheet-breadcrumb{
+  flex-shrink:0;padding:4px 20px 0;
+  font-size:11px;font-weight:500;letter-spacing:0.04em;
+  color:var(--muted);min-height:18px;
+}
+.sheet-breadcrumb button{
+  background:none;border:none;color:var(--accent);
+  font:inherit;font-size:11px;cursor:pointer;padding:0;
+  text-decoration:underline;text-underline-offset:2px;
+}
+
+/* tab bar */
+.tab-bar{
+  flex-shrink:0;display:flex;gap:6px;
+  padding:10px 20px 0;
+}
+.tab-btn{
+  flex:1;padding:8px 0;
+  background:rgba(255,255,255,0.04);
+  border:1px solid var(--border);border-radius:10px;
+  color:var(--muted);
+  font-family:var(--font);font-size:12px;font-weight:600;
+  letter-spacing:0.04em;cursor:pointer;
+  transition:all 0.15s;
+}
+.tab-btn[aria-selected="true"]{
+  background:rgba(167,139,250,0.12);
+  border-color:rgba(167,139,250,0.4);
+  color:var(--accent);
+}
+.tab-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* scrollable content area */
+.sheet-scroll{
+  flex:1;overflow-y:auto;
+  overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;
+  padding:14px 16px;
+  /* Extra padding at bottom for iPhone home indicator */
+  padding-bottom:calc(24px + env(safe-area-inset-bottom));
+}
+.sheet-scroll::-webkit-scrollbar{width:3px}
+.sheet-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.1);border-radius:2px}
+
+/* section label */
+.section-label{
+  font-size:10px;font-weight:600;letter-spacing:0.1em;
+  text-transform:uppercase;color:var(--muted);
+  margin-bottom:10px;
+}
+
+/* chord cards grid */
+.cards-grid{
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:10px;
+}
+.cards-grid.single{grid-template-columns:1fr}
+
+.chord-card{
+  background:var(--surface2);
+  border:1px solid var(--border);
+  border-radius:14px;
+  padding:14px 12px 10px;
+  cursor:pointer;
+  transition:border-color 0.15s,background 0.15s;
+  position:relative;
+  -webkit-tap-highlight-color:transparent;
+}
+.chord-card:hover,.chord-card:focus-visible{
+  border-color:var(--border2);
+  background:rgba(255,255,255,0.05);
+  outline:2px solid var(--accent);outline-offset:2px;
+}
+.chord-card.featured{
+  border-color:rgba(167,139,250,0.35);
+  background:rgba(167,139,250,0.06);
+}
+.chord-card.selected{
+  border-color:var(--accent);
+  background:rgba(167,139,250,0.1);
+}
+.card-name{
+  font-size:11px;font-weight:600;letter-spacing:0.06em;
+  text-transform:uppercase;color:var(--muted);
+  text-align:center;margin-bottom:10px;
+}
+.chord-card.featured .card-name,.chord-card.selected .card-name{color:var(--accent)}
+
+.hold-hint{
+  font-size:9px;font-weight:500;letter-spacing:0.06em;
+  color:rgba(167,139,250,0.4);text-align:center;
+  margin-top:6px;text-transform:uppercase;
+}
+.back-hint{
+  font-size:9px;font-weight:500;letter-spacing:0.06em;
+  color:var(--muted);text-align:center;
+  margin-top:6px;text-transform:uppercase;
+}
+
+/* ── HOLD RING (positioned absolutely over SVG canvas) ── */
+#hold-ring{
+  position:absolute;pointer-events:none;z-index:50;
+  transform:translate(-50%,-50%);display:none;
+}
+#hold-ring circle.track{fill:none;stroke:rgba(255,255,255,0.08)}
+#hold-ring circle.prog{
+  fill:none;stroke:var(--accent);stroke-linecap:round;
+  transform-origin:50% 50%;transform:rotate(-90deg);
+  transition:stroke-dashoffset 0.04s linear;
+}
+
+/* ── focus visible on SVG nodes ── */
+@media (prefers-reduced-motion:reduce){
+  *{transition-duration:0.01ms!important;animation-duration:0.01ms!important}
+}
+</style>
+</head>
+<body>
+
+<a class="skip-link" href="#main-content">Skip to chord explorer</a>
+
+<header role="banner">
+  <span class="wordmark" aria-label="Chord Explorer app">Chord Explorer</span>
+  <span class="hint-pill" aria-live="polite" id="hint-pill">Tap · Hold for shapes</span>
+</header>
+
+<main id="main-content" role="main">
+  <div class="canvas-wrap" id="canvas-wrap">
+    <svg id="cof" viewBox="-300 -300 600 600"
+      role="img"
+      aria-label="Circle of fifths chord map. Tap a chord to hear it and see related chords. Hold for fingering diagrams."
+      xmlns="http://www.w3.org/2000/svg"
+      focusable="false">
+      <defs>
+        <marker id="arr" markerWidth="5" markerHeight="5" refX="2.5" refY="2.5" orient="auto">
+          <path d="M0,0 L5,2.5 L0,5 Z" fill="rgba(255,255,255,0.18)"/>
+        </marker>
+      </defs>
+      <circle cx="0" cy="0" r="248" fill="none" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
+      <circle cx="0" cy="0" r="180" fill="none" stroke="rgba(255,255,255,0.03)" stroke-width="1"/>
+      <circle cx="0" cy="0" r="112" fill="none" stroke="rgba(255,255,255,0.03)" stroke-width="1"/>
+      <circle cx="0" cy="0" r="50" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
+      <text x="0" y="0" text-anchor="middle" dominant-baseline="central"
+        font-size="10" fill="rgba(255,255,255,0.1)" font-family="DM Sans,sans-serif" aria-hidden="true">♩</text>
+      <g id="lines-layer" aria-hidden="true"></g>
+      <g id="nodes-layer" role="group" aria-label="Chord nodes"></g>
+    </svg>
+    <svg id="hold-ring" width="66" height="66" viewBox="0 0 66 66" aria-hidden="true">
+      <circle class="track" cx="33" cy="33" r="28" stroke-width="3"/>
+      <circle class="prog" id="hold-prog" cx="33" cy="33" r="28" stroke-width="3"
+        stroke-dasharray="175.9" stroke-dashoffset="175.9"/>
+    </svg>
+  </div>
+</main>
+
+<div class="info-bar" aria-live="polite" aria-atomic="true">
+  <div class="chord-name" id="chord-name">—</div>
+  <div class="next-chords" id="next-chords">tap any chord to begin</div>
+</div>
+
+<div class="legend" role="list" aria-label="Chord type legend">
+  <div class="leg" role="listitem"><div class="leg-dot" style="background:var(--major)" aria-hidden="true"></div>Major</div>
+  <div class="leg" role="listitem"><div class="leg-dot" style="background:var(--minor)" aria-hidden="true"></div>Minor</div>
+  <div class="leg" role="listitem"><div class="leg-dot" style="background:var(--dom7)" aria-hidden="true"></div>Dom 7</div>
+  <div class="leg" role="listitem"><div class="leg-dot" style="background:var(--dim)" aria-hidden="true"></div>Dim</div>
+</div>
+
+<!-- BOTTOM SHEET -->
+<div class="sheet-overlay" id="sheet-overlay" role="dialog" aria-modal="true" aria-labelledby="sheet-chord-name" aria-hidden="true">
+  <div class="sheet" id="sheet">
+    <div class="sheet-handle" aria-hidden="true"><div class="sheet-handle-bar"></div></div>
+    <div class="sheet-header">
+      <div>
+        <span class="sheet-chord-name" id="sheet-chord-name"></span>
+        <span class="sheet-type-badge" id="sheet-type-badge"></span>
+      </div>
+      <button class="sheet-close" id="sheet-close" aria-label="Close chord shapes panel">✕</button>
+    </div>
+    <div class="sheet-breadcrumb" id="sheet-breadcrumb"></div>
+    <div class="tab-bar" role="tablist" aria-label="Instrument tabs">
+      <button class="tab-btn" role="tab" aria-selected="true" aria-controls="sheet-scroll" data-tab="guitar" id="tab-guitar">🎸 Guitar</button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="sheet-scroll" data-tab="piano" id="tab-piano">🎹 Piano</button>
+    </div>
+    <div class="sheet-scroll" id="sheet-scroll" role="tabpanel" aria-labelledby="tab-guitar" tabindex="0"></div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════
+// AUDIO
+// ══════════════════════════════════
+const AC = window.AudioContext||window.webkitAudioContext;
+let actx=null;
+function ensureCtx(){if(!actx)actx=new AC();if(actx.state==='suspended')actx.resume();}
+const FREQ={'C':261.63,'C#':277.18,'Db':277.18,'D':293.66,'D#':311.13,'Eb':311.13,'E':329.63,'F':349.23,'F#':369.99,'Gb':369.99,'G':392,'G#':415.3,'Ab':415.3,'A':440,'A#':466.16,'Bb':466.16,'B':493.88};
+const IVLS={major:[0,4,7],minor:[0,3,7],dom7:[0,4,7,10],dim:[0,3,6]};
+function noteFreq(root,s){const ns=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];const i=ns.indexOf(root);return FREQ[ns[((i+s)%12+12)%12]]||261.63;}
+function playChord(root,type){
+  ensureCtx();
+  const iv=IVLS[type]||[0,4,7];const now=actx.currentTime;
+  iv.forEach((s,i)=>{
+    const o=actx.createOscillator(),g=actx.createGain(),f=actx.createBiquadFilter();
+    o.type='triangle';f.type='lowpass';f.frequency.value=1600;
+    o.frequency.value=noteFreq(root,s);
+    const d=i*0.04;
+    g.gain.setValueAtTime(0,now+d);
+    g.gain.linearRampToValueAtTime(0.16,now+d+0.04);
+    g.gain.exponentialRampToValueAtTime(0.001,now+d+1.3);
+    o.connect(f);f.connect(g);g.connect(actx.destination);
+    o.start(now+d);o.stop(now+d+1.4);
+  });
+}
+
+// ══════════════════════════════════
+// CHORD DB
+// ══════════════════════════════════
+const CHORD_DB={
+  'C':{guitar:[{name:'Open C',frets:[-1,3,2,0,1,0]},{name:'C barre V',frets:[-1,-1,3,5,5,3],barre:{fret:3,from:2,to:5}},{name:'C7',frets:[-1,3,2,3,1,0]},{name:'Cadd9',frets:[-1,3,2,0,3,3]}],piano:[{name:'Root position',notes:['C','E','G']},{name:'1st inversion',notes:['E','G','C']},{name:'2nd inversion',notes:['G','C','E']},{name:'Cadd9',notes:['C','D','E','G']}]},
+  'G':{guitar:[{name:'Open G',frets:[3,2,0,0,0,3]},{name:'G alt fingering',frets:[3,2,0,0,3,3]},{name:'G barre III',frets:[3,5,5,4,3,3],barre:{fret:3,from:0,to:5}},{name:'Gsus4',frets:[3,3,0,0,1,3]}],piano:[{name:'Root position',notes:['G','B','D']},{name:'1st inversion',notes:['B','D','G']},{name:'2nd inversion',notes:['D','G','B']},{name:'Gsus4',notes:['G','C','D']}]},
+  'D':{guitar:[{name:'Open D',frets:[-1,-1,0,2,3,2]},{name:'D barre V',frets:[5,5,7,7,7,5],barre:{fret:5,from:0,to:5}},{name:'Dsus2',frets:[-1,-1,0,2,3,0]},{name:'Dsus4',frets:[-1,-1,0,2,3,3]}],piano:[{name:'Root position',notes:['D','F#','A']},{name:'1st inversion',notes:['F#','A','D']},{name:'2nd inversion',notes:['A','D','F#']},{name:'Dadd9',notes:['D','E','F#','A']}]},
+  'A':{guitar:[{name:'Open A',frets:[-1,0,2,2,2,0]},{name:'A barre V',frets:[5,7,7,6,5,5],barre:{fret:5,from:0,to:5}},{name:'Asus2',frets:[-1,0,2,2,0,0]},{name:'Asus4',frets:[-1,0,2,2,3,0]}],piano:[{name:'Root position',notes:['A','C#','E']},{name:'1st inversion',notes:['C#','E','A']},{name:'2nd inversion',notes:['E','A','C#']},{name:'Aadd9',notes:['A','B','C#','E']}]},
+  'E':{guitar:[{name:'Open E',frets:[0,2,2,1,0,0]},{name:'E barre VII',frets:[7,9,9,8,7,7],barre:{fret:7,from:0,to:5}},{name:'Esus4',frets:[0,2,2,2,0,0]},{name:'Eadd9',frets:[0,2,2,1,0,2]}],piano:[{name:'Root position',notes:['E','G#','B']},{name:'1st inversion',notes:['G#','B','E']},{name:'2nd inversion',notes:['B','E','G#']},{name:'Eadd9',notes:['E','F#','G#','B']}]},
+  'B':{guitar:[{name:'B barre II',frets:[-1,2,4,4,4,2],barre:{fret:2,from:1,to:5}},{name:'B barre VII',frets:[7,9,9,8,7,7],barre:{fret:7,from:0,to:5}},{name:'Bsus4',frets:[-1,2,4,4,5,2],barre:{fret:2,from:1,to:1}},{name:'B7',frets:[-1,2,1,2,0,2]}],piano:[{name:'Root position',notes:['B','D#','F#']},{name:'1st inversion',notes:['D#','F#','B']},{name:'2nd inversion',notes:['F#','B','D#']},{name:'Badd9',notes:['B','C#','D#','F#']}]},
+  'Gb':{guitar:[{name:'F# barre II',frets:[2,4,4,3,2,2],barre:{fret:2,from:0,to:5}},{name:'F# barre IX',frets:[9,11,11,10,9,9],barre:{fret:9,from:0,to:5}},{name:'F#sus4',frets:[2,4,4,4,2,2],barre:{fret:2,from:0,to:5}},{name:'F#add9',frets:[2,4,4,3,2,4]}],piano:[{name:'Root position',notes:['F#','A#','C#']},{name:'1st inversion',notes:['A#','C#','F#']},{name:'2nd inversion',notes:['C#','F#','A#']},{name:'F#add9',notes:['F#','G#','A#','C#']}]},
+  'Db':{guitar:[{name:'Db barre IV',frets:[4,6,6,5,4,4],barre:{fret:4,from:0,to:5}},{name:'Db hi',frets:[-1,-1,3,1,2,1],barre:{fret:1,from:3,to:5}},{name:'Dbsus2',frets:[4,6,6,3,4,4]},{name:'Dbadd9',frets:[4,6,6,5,4,6]}],piano:[{name:'Root position',notes:['Db','F','Ab']},{name:'1st inversion',notes:['F','Ab','Db']},{name:'2nd inversion',notes:['Ab','Db','F']},{name:'Dbadd9',notes:['Db','Eb','F','Ab']}]},
+  'Ab':{guitar:[{name:'Ab barre IV',frets:[4,6,6,5,4,4],barre:{fret:4,from:0,to:5}},{name:'Ab barre XI',frets:[11,13,13,12,11,11],barre:{fret:11,from:0,to:5}},{name:'Absus4',frets:[4,4,6,6,4,4],barre:{fret:4,from:0,to:5}},{name:'Ab7',frets:[4,6,4,5,4,4],barre:{fret:4,from:0,to:5}}],piano:[{name:'Root position',notes:['Ab','C','Eb']},{name:'1st inversion',notes:['C','Eb','Ab']},{name:'2nd inversion',notes:['Eb','Ab','C']},{name:'Abadd9',notes:['Ab','Bb','C','Eb']}]},
+  'Eb':{guitar:[{name:'Eb barre VI',frets:[6,8,8,7,6,6],barre:{fret:6,from:0,to:5}},{name:'Eb/D#',frets:[-1,-1,1,3,4,3]},{name:'Ebsus4',frets:[6,8,8,8,6,6],barre:{fret:6,from:0,to:5}},{name:'Eb7',frets:[6,8,6,7,6,6],barre:{fret:6,from:0,to:5}}],piano:[{name:'Root position',notes:['Eb','G','Bb']},{name:'1st inversion',notes:['G','Bb','Eb']},{name:'2nd inversion',notes:['Bb','Eb','G']},{name:'Ebadd9',notes:['Eb','F','G','Bb']}]},
+  'Bb':{guitar:[{name:'Bb barre I',frets:[-1,1,3,3,3,1],barre:{fret:1,from:1,to:5}},{name:'Bb barre VI',frets:[6,8,8,7,6,6],barre:{fret:6,from:0,to:5}},{name:'Bbsus4',frets:[-1,1,3,3,4,1],barre:{fret:1,from:1,to:5}},{name:'Bb7',frets:[-1,1,3,1,3,1],barre:{fret:1,from:1,to:5}}],piano:[{name:'Root position',notes:['Bb','D','F']},{name:'1st inversion',notes:['D','F','Bb']},{name:'2nd inversion',notes:['F','Bb','D']},{name:'Bbadd9',notes:['Bb','C','D','F']}]},
+  'F':{guitar:[{name:'F barre I',frets:[1,3,3,2,1,1],barre:{fret:1,from:0,to:5}},{name:'F barre VIII',frets:[8,10,10,9,8,8],barre:{fret:8,from:0,to:5}},{name:'Fmini',frets:[-1,-1,3,2,1,1],barre:{fret:1,from:4,to:5}},{name:'Fsus4',frets:[1,3,3,3,1,1],barre:{fret:1,from:0,to:5}}],piano:[{name:'Root position',notes:['F','A','C']},{name:'1st inversion',notes:['A','C','F']},{name:'2nd inversion',notes:['C','F','A']},{name:'Fadd9',notes:['F','G','A','C']}]},
+  'Am':{guitar:[{name:'Open Am',frets:[-1,0,2,2,1,0]},{name:'Am barre V',frets:[5,7,7,5,5,5],barre:{fret:5,from:0,to:5}},{name:'Am7',frets:[-1,0,2,0,1,0]},{name:'Amsus2',frets:[-1,0,2,2,0,0]}],piano:[{name:'Root position',notes:['A','C','E']},{name:'1st inversion',notes:['C','E','A']},{name:'2nd inversion',notes:['E','A','C']},{name:'Am7',notes:['A','C','E','G']}]},
+  'Em':{guitar:[{name:'Open Em',frets:[0,2,2,0,0,0]},{name:'Em barre VII',frets:[7,9,9,7,7,7],barre:{fret:7,from:0,to:5}},{name:'Em7',frets:[0,2,2,0,3,0]},{name:'Em9',frets:[0,2,0,0,3,0]}],piano:[{name:'Root position',notes:['E','G','B']},{name:'1st inversion',notes:['G','B','E']},{name:'2nd inversion',notes:['B','E','G']},{name:'Em7',notes:['E','G','B','D']}]},
+  'Bm':{guitar:[{name:'Bm barre II',frets:[2,2,4,4,3,2],barre:{fret:2,from:0,to:5}},{name:'Bm barre VII',frets:[7,9,9,7,7,7],barre:{fret:7,from:0,to:5}},{name:'Bm7',frets:[2,2,4,2,3,2],barre:{fret:2,from:0,to:5}},{name:'Bmsus4',frets:[-1,2,4,4,5,2],barre:{fret:2,from:1,to:1}}],piano:[{name:'Root position',notes:['B','D','F#']},{name:'1st inversion',notes:['D','F#','B']},{name:'2nd inversion',notes:['F#','B','D']},{name:'Bm7',notes:['B','D','F#','A']}]},
+  'F#m':{guitar:[{name:'F#m barre II',frets:[2,2,4,4,3,2],barre:{fret:2,from:0,to:5}},{name:'F#m hi',frets:[2,4,4,2,2,2],barre:{fret:2,from:0,to:5}},{name:'F#m7',frets:[2,4,2,2,2,2],barre:{fret:2,from:0,to:5}},{name:'F#msus4',frets:[2,4,4,4,2,2],barre:{fret:2,from:0,to:5}}],piano:[{name:'Root position',notes:['F#','A','C#']},{name:'1st inversion',notes:['A','C#','F#']},{name:'2nd inversion',notes:['C#','F#','A']},{name:'F#m7',notes:['F#','A','C#','E']}]},
+  'C#m':{guitar:[{name:'C#m barre IV',frets:[4,4,6,6,5,4],barre:{fret:4,from:0,to:5}},{name:'C#m barre IX',frets:[9,11,11,9,9,9],barre:{fret:9,from:0,to:5}},{name:'C#m7',frets:[4,4,6,4,5,4],barre:{fret:4,from:0,to:5}},{name:'C#msus4',frets:[4,4,6,6,7,4],barre:{fret:4,from:0,to:5}}],piano:[{name:'Root position',notes:['C#','E','G#']},{name:'1st inversion',notes:['E','G#','C#']},{name:'2nd inversion',notes:['G#','C#','E']},{name:'C#m7',notes:['C#','E','G#','B']}]},
+  'G#m':{guitar:[{name:'G#m barre IV',frets:[4,6,6,4,4,4],barre:{fret:4,from:0,to:5}},{name:'G#m barre XI',frets:[11,11,13,13,12,11],barre:{fret:11,from:0,to:5}},{name:'G#m7',frets:[4,6,4,4,4,4],barre:{fret:4,from:0,to:5}},{name:'G#msus4',frets:[4,6,6,6,4,4],barre:{fret:4,from:0,to:5}}],piano:[{name:'Root position',notes:['G#','B','D#']},{name:'1st inversion',notes:['B','D#','G#']},{name:'2nd inversion',notes:['D#','G#','B']},{name:'G#m7',notes:['G#','B','D#','F#']}]},
+  'Ebm':{guitar:[{name:'Ebm barre VI',frets:[6,6,8,8,7,6],barre:{fret:6,from:0,to:5}},{name:'Ebm barre XI',frets:[11,13,13,11,11,11],barre:{fret:11,from:0,to:5}},{name:'Ebm7',frets:[6,6,8,6,7,6],barre:{fret:6,from:0,to:5}},{name:'Ebmsus4',frets:[6,6,8,8,9,6],barre:{fret:6,from:0,to:5}}],piano:[{name:'Root position',notes:['Eb','Gb','Bb']},{name:'1st inversion',notes:['Gb','Bb','Eb']},{name:'2nd inversion',notes:['Bb','Eb','Gb']},{name:'Ebm7',notes:['Eb','Gb','Bb','Db']}]},
+  'Bbm':{guitar:[{name:'Bbm barre I',frets:[1,1,3,3,2,1],barre:{fret:1,from:0,to:5}},{name:'Bbm barre VI',frets:[6,8,8,6,6,6],barre:{fret:6,from:0,to:5}},{name:'Bbm7',frets:[1,1,3,1,2,1],barre:{fret:1,from:0,to:5}},{name:'Bbmsus4',frets:[1,1,3,3,4,1],barre:{fret:1,from:0,to:5}}],piano:[{name:'Root position',notes:['Bb','Db','F']},{name:'1st inversion',notes:['Db','F','Bb']},{name:'2nd inversion',notes:['F','Bb','Db']},{name:'Bbm7',notes:['Bb','Db','F','Ab']}]},
+  'Fm':{guitar:[{name:'Fm barre I',frets:[1,1,3,3,2,1],barre:{fret:1,from:0,to:5}},{name:'Fm barre VIII',frets:[8,10,10,8,8,8],barre:{fret:8,from:0,to:5}},{name:'Fm7',frets:[1,1,3,1,2,1],barre:{fret:1,from:0,to:5}},{name:'Fmsus4',frets:[1,1,3,3,4,1],barre:{fret:1,from:0,to:5}}],piano:[{name:'Root position',notes:['F','Ab','C']},{name:'1st inversion',notes:['Ab','C','F']},{name:'2nd inversion',notes:['C','F','Ab']},{name:'Fm7',notes:['F','Ab','C','Eb']}]},
+  'Cm':{guitar:[{name:'Cm barre III',frets:[3,3,5,5,4,3],barre:{fret:3,from:0,to:5}},{name:'Cm barre VIII',frets:[8,10,10,8,8,8],barre:{fret:8,from:0,to:5}},{name:'Cm7',frets:[3,3,5,3,4,3],barre:{fret:3,from:0,to:5}},{name:'Cmsus4',frets:[3,3,5,5,4,6],barre:{fret:3,from:0,to:1}}],piano:[{name:'Root position',notes:['C','Eb','G']},{name:'1st inversion',notes:['Eb','G','C']},{name:'2nd inversion',notes:['G','C','Eb']},{name:'Cm7',notes:['C','Eb','G','Bb']}]},
+  'Gm':{guitar:[{name:'Gm barre III',frets:[3,5,5,3,3,3],barre:{fret:3,from:0,to:5}},{name:'Gm barre X',frets:[10,10,12,12,11,10],barre:{fret:10,from:0,to:5}},{name:'Gm7',frets:[3,5,3,3,3,3],barre:{fret:3,from:0,to:5}},{name:'Gmsus4',frets:[3,5,5,5,3,3],barre:{fret:3,from:0,to:5}}],piano:[{name:'Root position',notes:['G','Bb','D']},{name:'1st inversion',notes:['Bb','D','G']},{name:'2nd inversion',notes:['D','G','Bb']},{name:'Gm7',notes:['G','Bb','D','F']}]},
+  'Dm':{guitar:[{name:'Open Dm',frets:[-1,-1,0,2,3,1]},{name:'Dm barre V',frets:[5,5,7,7,6,5],barre:{fret:5,from:0,to:1}},{name:'Dm7',frets:[-1,-1,0,2,1,1],barre:{fret:1,from:4,to:5}},{name:'Dmsus2',frets:[-1,-1,0,2,3,0]}],piano:[{name:'Root position',notes:['D','F','A']},{name:'1st inversion',notes:['F','A','D']},{name:'2nd inversion',notes:['A','D','F']},{name:'Dm7',notes:['D','F','A','C']}]},
+  'G7':{guitar:[{name:'Open G7',frets:[3,2,0,0,0,1]},{name:'G7 barre III',frets:[3,5,3,4,3,3],barre:{fret:3,from:0,to:5}},{name:'G9',frets:[3,2,0,2,0,1]},{name:'G7sus4',frets:[3,3,0,0,1,1]}],piano:[{name:'Root position',notes:['G','B','D','F']},{name:'1st inversion',notes:['B','D','F','G']},{name:'Shell voicing',notes:['G','B','F']},{name:'G9',notes:['G','B','D','F','A']}]},
+  'D7':{guitar:[{name:'Open D7',frets:[-1,-1,0,2,1,2]},{name:'D7 barre V',frets:[5,5,7,5,7,5],barre:{fret:5,from:0,to:5}},{name:'D9',frets:[-1,-1,0,2,1,0]},{name:'D7sus4',frets:[-1,-1,0,2,1,3]}],piano:[{name:'Root position',notes:['D','F#','A','C']},{name:'1st inversion',notes:['F#','A','C','D']},{name:'Shell voicing',notes:['D','F#','C']},{name:'D9',notes:['D','F#','A','C','E']}]},
+  'A7':{guitar:[{name:'Open A7',frets:[-1,0,2,0,2,0]},{name:'A7 barre V',frets:[5,7,5,6,5,5],barre:{fret:5,from:0,to:5}},{name:'A9',frets:[-1,0,2,0,2,2]},{name:'A7sus4',frets:[-1,0,2,0,3,0]}],piano:[{name:'Root position',notes:['A','C#','E','G']},{name:'1st inversion',notes:['C#','E','G','A']},{name:'Shell voicing',notes:['A','C#','G']},{name:'A9',notes:['A','C#','E','G','B']}]},
+  'E7':{guitar:[{name:'Open E7',frets:[0,2,0,1,0,0]},{name:'E7 barre VII',frets:[7,9,7,8,7,7],barre:{fret:7,from:0,to:5}},{name:'E9',frets:[0,2,0,1,3,2]},{name:'E7sus4',frets:[0,2,0,2,0,0]}],piano:[{name:'Root position',notes:['E','G#','B','D']},{name:'1st inversion',notes:['G#','B','D','E']},{name:'Shell voicing',notes:['E','G#','D']},{name:'E9',notes:['E','G#','B','D','F#']}]},
+  'B7':{guitar:[{name:'Open B7',frets:[-1,2,1,2,0,2]},{name:'B7 barre VII',frets:[7,9,7,8,7,7],barre:{fret:7,from:0,to:5}},{name:'B9',frets:[-1,2,1,2,2,2]},{name:'B7sus4',frets:[-1,2,2,2,0,2]}],piano:[{name:'Root position',notes:['B','D#','F#','A']},{name:'1st inversion',notes:['D#','F#','A','B']},{name:'Shell voicing',notes:['B','D#','A']},{name:'B9',notes:['B','D#','F#','A','C#']}]},
+  'F#7':{guitar:[{name:'F#7 barre II',frets:[2,4,2,3,2,2],barre:{fret:2,from:0,to:5}},{name:'F#7 barre IX',frets:[9,11,9,10,9,9],barre:{fret:9,from:0,to:5}},{name:'F#9',frets:[2,4,2,3,5,4]},{name:'F#7sus4',frets:[2,4,2,4,2,2],barre:{fret:2,from:0,to:5}}],piano:[{name:'Root position',notes:['F#','A#','C#','E']},{name:'1st inversion',notes:['A#','C#','E','F#']},{name:'Shell voicing',notes:['F#','A#','E']},{name:'F#9',notes:['F#','A#','C#','E','G#']}]},
+  'C#7':{guitar:[{name:'Db7 barre IV',frets:[4,6,4,5,4,4],barre:{fret:4,from:0,to:5}},{name:'Db9',frets:[4,6,4,5,7,6]},{name:'Db7sus4',frets:[4,6,4,6,4,4],barre:{fret:4,from:0,to:5}},{name:'Db7alt',frets:[4,5,4,5,4,4],barre:{fret:4,from:0,to:5}}],piano:[{name:'Root position',notes:['Db','F','Ab','Cb']},{name:'1st inversion',notes:['F','Ab','Cb','Db']},{name:'Shell voicing',notes:['Db','F','Cb']},{name:'Db9',notes:['Db','F','Ab','Cb','Eb']}]},
+  'Ab7':{guitar:[{name:'Ab7 barre IV',frets:[4,6,4,5,4,4],barre:{fret:4,from:0,to:5}},{name:'Ab9',frets:[4,6,4,5,7,6]},{name:'Ab7sus4',frets:[4,6,4,6,4,4],barre:{fret:4,from:0,to:5}},{name:'Ab7alt',frets:[4,5,4,5,4,4],barre:{fret:4,from:0,to:5}}],piano:[{name:'Root position',notes:['Ab','C','Eb','Gb']},{name:'1st inversion',notes:['C','Eb','Gb','Ab']},{name:'Shell voicing',notes:['Ab','C','Gb']},{name:'Ab9',notes:['Ab','C','Eb','Gb','Bb']}]},
+  'Eb7':{guitar:[{name:'Eb7 barre VI',frets:[6,8,6,7,6,6],barre:{fret:6,from:0,to:5}},{name:'Eb7 open-ish',frets:[-1,-1,1,3,2,3]},{name:'Eb9',frets:[6,8,6,7,9,8]},{name:'Eb7sus4',frets:[6,8,6,8,6,6],barre:{fret:6,from:0,to:5}}],piano:[{name:'Root position',notes:['Eb','G','Bb','Db']},{name:'1st inversion',notes:['G','Bb','Db','Eb']},{name:'Shell voicing',notes:['Eb','G','Db']},{name:'Eb9',notes:['Eb','G','Bb','Db','F']}]},
+  'Bb7':{guitar:[{name:'Bb7 barre I',frets:[-1,1,3,1,3,1],barre:{fret:1,from:1,to:5}},{name:'Bb7 barre VI',frets:[6,8,6,7,6,6],barre:{fret:6,from:0,to:5}},{name:'Bb9',frets:[-1,1,3,1,3,3]},{name:'Bb7sus4',frets:[-1,1,3,1,4,1],barre:{fret:1,from:1,to:5}}],piano:[{name:'Root position',notes:['Bb','D','F','Ab']},{name:'1st inversion',notes:['D','F','Ab','Bb']},{name:'Shell voicing',notes:['Bb','D','Ab']},{name:'Bb9',notes:['Bb','D','F','Ab','C']}]},
+  'F7':{guitar:[{name:'Open F7',frets:[1,3,1,2,1,1],barre:{fret:1,from:0,to:5}},{name:'F7 barre VIII',frets:[8,10,8,9,8,8],barre:{fret:8,from:0,to:5}},{name:'F9',frets:[1,3,1,2,4,3]},{name:'F7sus4',frets:[1,3,1,3,1,1],barre:{fret:1,from:0,to:5}}],piano:[{name:'Root position',notes:['F','A','C','Eb']},{name:'1st inversion',notes:['A','C','Eb','F']},{name:'Shell voicing',notes:['F','A','Eb']},{name:'F9',notes:['F','A','C','Eb','G']}]},
+  'C7':{guitar:[{name:'Open C7',frets:[-1,3,2,3,1,0]},{name:'C7 barre VIII',frets:[8,10,8,9,8,8],barre:{fret:8,from:0,to:5}},{name:'C9',frets:[-1,3,2,3,3,3]},{name:'C7sus4',frets:[-1,3,3,3,1,1]}],piano:[{name:'Root position',notes:['C','E','G','Bb']},{name:'1st inversion',notes:['E','G','Bb','C']},{name:'Shell voicing',notes:['C','E','Bb']},{name:'C9',notes:['C','E','G','Bb','D']}]},
+  'Bdim':{guitar:[{name:'B° open',frets:[-1,2,3,4,3,-1]},{name:'B° VII',frets:[7,8,9,7,-1,-1]},{name:'Bm7b5',frets:[2,2,3,2,-1,-1]},{name:'B°7',frets:[-1,2,0,1,0,-1]}],piano:[{name:'Root position',notes:['B','D','F']},{name:'1st inversion',notes:['D','F','B']},{name:'2nd inversion',notes:['F','B','D']},{name:'B°7',notes:['B','D','F','Ab']}]},
+  'Edim':{guitar:[{name:'E° open',frets:[0,1,2,0,-1,-1]},{name:'E° Barre',frets:[-1,-1,2,3,2,0]},{name:'Em7b5',frets:[0,1,0,0,-1,-1]},{name:'E°7',frets:[0,1,2,3,-1,-1]}],piano:[{name:'Root position',notes:['E','G','Bb']},{name:'1st inversion',notes:['G','Bb','E']},{name:'2nd inversion',notes:['Bb','E','G']},{name:'E°7',notes:['E','G','Bb','Db']}]},
+  'Adim':{guitar:[{name:'A° open',frets:[-1,0,1,2,1,-1]},{name:'A° Barre',frets:[-1,-1,1,2,1,-1]},{name:'Am7b5',frets:[-1,0,1,1,1,-1]},{name:'A°7',frets:[-1,0,1,2,1,2]}],piano:[{name:'Root position',notes:['A','C','Eb']},{name:'1st inversion',notes:['C','Eb','A']},{name:'2nd inversion',notes:['Eb','A','C']},{name:'A°7',notes:['A','C','Eb','Gb']}]},
+  'Ddim':{guitar:[{name:'D° open',frets:[-1,-1,0,1,0,-1]},{name:'D° Barre',frets:[-1,-1,0,1,0,1]},{name:'Dm7b5',frets:[-1,-1,0,1,0,1]},{name:'D°7',frets:[-1,-1,0,1,0,1]}],piano:[{name:'Root position',notes:['D','F','Ab']},{name:'1st inversion',notes:['F','Ab','D']},{name:'2nd inversion',notes:['Ab','D','F']},{name:'D°7',notes:['D','F','Ab','Cb']}]},
+};
+
+// ══════════════════════════════════
+// LAYOUT DATA
+// ══════════════════════════════════
+const CHORDS=[
+  {id:'C',label:'C',root:'C',type:'major',ring:0,pos:0},{id:'G',label:'G',root:'G',type:'major',ring:0,pos:1},
+  {id:'D',label:'D',root:'D',type:'major',ring:0,pos:2},{id:'A',label:'A',root:'A',type:'major',ring:0,pos:3},
+  {id:'E',label:'E',root:'E',type:'major',ring:0,pos:4},{id:'B',label:'B',root:'B',type:'major',ring:0,pos:5},
+  {id:'Gb',label:'F#',root:'F#',type:'major',ring:0,pos:6},{id:'Db',label:'Db',root:'Db',type:'major',ring:0,pos:7},
+  {id:'Ab',label:'Ab',root:'Ab',type:'major',ring:0,pos:8},{id:'Eb',label:'Eb',root:'Eb',type:'major',ring:0,pos:9},
+  {id:'Bb',label:'Bb',root:'Bb',type:'major',ring:0,pos:10},{id:'F',label:'F',root:'F',type:'major',ring:0,pos:11},
+  {id:'Am',label:'Am',root:'A',type:'minor',ring:1,pos:0},{id:'Em',label:'Em',root:'E',type:'minor',ring:1,pos:1},
+  {id:'Bm',label:'Bm',root:'B',type:'minor',ring:1,pos:2},{id:'F#m',label:'F#m',root:'F#',type:'minor',ring:1,pos:3},
+  {id:'C#m',label:'C#m',root:'C#',type:'minor',ring:1,pos:4},{id:'G#m',label:'G#m',root:'G#',type:'minor',ring:1,pos:5},
+  {id:'Ebm',label:'Ebm',root:'Eb',type:'minor',ring:1,pos:6},{id:'Bbm',label:'Bbm',root:'Bb',type:'minor',ring:1,pos:7},
+  {id:'Fm',label:'Fm',root:'F',type:'minor',ring:1,pos:8},{id:'Cm',label:'Cm',root:'C',type:'minor',ring:1,pos:9},
+  {id:'Gm',label:'Gm',root:'G',type:'minor',ring:1,pos:10},{id:'Dm',label:'Dm',root:'D',type:'minor',ring:1,pos:11},
+  {id:'G7',label:'G7',root:'G',type:'dom7',ring:2,pos:0.5},{id:'D7',label:'D7',root:'D',type:'dom7',ring:2,pos:1.5},
+  {id:'A7',label:'A7',root:'A',type:'dom7',ring:2,pos:2.5},{id:'E7',label:'E7',root:'E',type:'dom7',ring:2,pos:3.5},
+  {id:'B7',label:'B7',root:'B',type:'dom7',ring:2,pos:4.5},{id:'F#7',label:'F#7',root:'F#',type:'dom7',ring:2,pos:5.5},
+  {id:'C#7',label:'Db7',root:'C#',type:'dom7',ring:2,pos:6.5},{id:'Ab7',label:'Ab7',root:'Ab',type:'dom7',ring:2,pos:7.5},
+  {id:'Eb7',label:'Eb7',root:'Eb',type:'dom7',ring:2,pos:8.5},{id:'Bb7',label:'Bb7',root:'Bb',type:'dom7',ring:2,pos:9.5},
+  {id:'F7',label:'F7',root:'F',type:'dom7',ring:2,pos:10.5},{id:'C7',label:'C7',root:'C',type:'dom7',ring:2,pos:11.5},
+  {id:'Bdim',label:'B°',root:'B',type:'dim',ring:3,pos:1},{id:'Edim',label:'E°',root:'E',type:'dim',ring:3,pos:4},
+  {id:'Adim',label:'A°',root:'A',type:'dim',ring:3,pos:7},{id:'Ddim',label:'D°',root:'D',type:'dim',ring:3,pos:10},
+];
+const RELS={
+  // Major chords: V7 (dominant), relative minor, supertonic minor, mediant minor, subdominant, dominant
+  'C':['G7','Am','Dm','Em','F','G'],
+  'G':['D7','Em','Am','Bm','C','D'],
+  'D':['A7','Bm','Em','F#m','G','A'],
+  'A':['E7','F#m','Bm','C#m','D','E'],
+  'E':['B7','C#m','F#m','G#m','A','B'],
+  'B':['F#7','G#m','C#m','Ebm','E','Gb'],
+  'Gb':['C#7','Ebm','G#m','Bbm','B','Db'],
+  'Db':['Ab7','Bbm','Ebm','Fm','Gb','Ab'],
+  'Ab':['Eb7','Fm','Bbm','Cm','Db','Eb'],
+  'Eb':['Bb7','Cm','Fm','Gm','Ab','Bb'],
+  'Bb':['F7','Gm','Cm','Dm','Eb','F'],
+  'F':['C7','Dm','Gm','Am','Bb','C'],
+  // Minor chords: V7, relative major, iv minor, VII major
+  'Am':['E7','C','Dm','F','Em','G'],
+  'Em':['B7','G','Am','C','Bm','D'],
+  'Bm':['F#7','D','Em','G','F#m','A'],
+  'F#m':['C#7','A','Bm','D','C#m','E'],
+  'C#m':['Ab7','E','F#m','A','G#m','B'],
+  'G#m':['Eb7','B','C#m','E','Ebm','Gb'],
+  'Ebm':['Bb7','Gb','G#m','B','Bbm','Db'],
+  'Bbm':['F7','Db','Ebm','Gb','Fm','Ab'],
+  'Fm':['C7','Ab','Bbm','Db','Cm','Eb'],
+  'Cm':['G7','Eb','Fm','Ab','Gm','Bb'],
+  'Gm':['D7','Bb','Cm','Eb','Dm','F'],
+  'Dm':['A7','F','Gm','Bb','Am','C'],
+  // Dom7 chords resolve to their tonic (major) and relative minor
+  'G7':['C','Am'],
+  'D7':['G','Em'],
+  'A7':['D','Bm'],
+  'E7':['A','F#m'],
+  'B7':['E','C#m'],
+  'F#7':['B','G#m'],
+  'C#7':['Gb','Ebm'],
+  'Ab7':['Db','Bbm'],
+  'Eb7':['Ab','Fm'],
+  'Bb7':['Eb','Cm'],
+  'F7':['Bb','Gm'],
+  'C7':['F','Dm'],
+  // Diminished chords: resolve to the semitone-above major and its relative minor
+  'Bdim':['C','Am'],
+  'Edim':['F','Dm'],
+  'Adim':['Bb','Gm'],
+  'Ddim':['Eb','Cm'],
+};
+const RADII=[240,172,110,56];
+const SIZES=[28,24,20,17];
+const TYPE_COLOR={major:'#a78bfa',minor:'#38bdf8',dom7:'#fbbf24',dim:'#f87171'};
+const TYPE_BG={major:'rgba(167,139,250,0.12)',minor:'rgba(56,189,248,0.12)',dom7:'rgba(251,191,36,0.12)',dim:'rgba(248,113,113,0.12)'};
+const TYPE_LABEL={major:'Major',minor:'Minor',dom7:'Dom 7',dim:'Diminished'};
+const TYPE_BADGE={major:'badge-major',minor:'badge-minor',dom7:'badge-dom7',dim:'badge-dim'};
+
+function polar(pos,r){const a=(pos/12)*2*Math.PI-Math.PI/2;return{x:Math.cos(a)*r,y:Math.sin(a)*r};}
+const NODE_MAP={};
+CHORDS.forEach(ch=>{
+  const p=polar(ch.pos,RADII[ch.ring]);
+  ch.x=p.x;ch.y=p.y;ch.r=SIZES[ch.ring];
+  NODE_MAP[ch.id]=ch;
+});
+
+// ══════════════════════════════════
+// BUILD SVG NODES
+// ══════════════════════════════════
+const svgNS='http://www.w3.org/2000/svg';
+const nodesLayer=document.getElementById('nodes-layer');
+const linesLayer=document.getElementById('lines-layer');
+
+CHORDS.forEach(ch=>{
+  const col=TYPE_COLOR[ch.type];
+  const bg=TYPE_BG[ch.type];
+  const g=document.createElementNS(svgNS,'g');
+  g.setAttribute('class','chord-node');
+  g.setAttribute('data-id',ch.id);
+  g.setAttribute('role','button');
+  g.setAttribute('tabindex','0');
+  g.setAttribute('aria-label',`${ch.label} ${TYPE_LABEL[ch.type]}`);
+  g.style.touchAction='none';
+
+  // focus ring
+  const fr=document.createElementNS(svgNS,'circle');
+  fr.setAttribute('cx',ch.x);fr.setAttribute('cy',ch.y);
+  fr.setAttribute('r',ch.r+7);fr.setAttribute('fill','none');
+  fr.setAttribute('stroke','#a78bfa');fr.setAttribute('stroke-width','2');
+  fr.setAttribute('class','focus-ring');
+
+  // glow ring
+  const gr=document.createElementNS(svgNS,'circle');
+  gr.setAttribute('cx',ch.x);gr.setAttribute('cy',ch.y);
+  gr.setAttribute('r',ch.r+5);gr.setAttribute('fill','none');
+  gr.setAttribute('stroke',col);gr.setAttribute('stroke-width','1.5');
+  gr.setAttribute('opacity','0');gr.setAttribute('class','glow-ring');
+
+  // fill circle
+  const c=document.createElementNS(svgNS,'circle');
+  c.setAttribute('cx',ch.x);c.setAttribute('cy',ch.y);
+  c.setAttribute('r',ch.r);c.setAttribute('fill',bg);
+  c.setAttribute('stroke',col);c.setAttribute('stroke-width',ch.ring===0?'1.5':'1.2');
+  c.setAttribute('class','chord-circle');
+
+  // label
+  const t=document.createElementNS(svgNS,'text');
+  t.setAttribute('x',ch.x);t.setAttribute('y',ch.y);
+  t.setAttribute('class','node-label');
+  t.setAttribute('font-size',ch.ring===0?13:ch.ring===1?11:ch.ring===2?9.5:9);
+  t.setAttribute('fill',col);
+  t.textContent=ch.label;
+
+  // hit area
+  const hit=document.createElementNS(svgNS,'circle');
+  hit.setAttribute('cx',ch.x);hit.setAttribute('cy',ch.y);
+  hit.setAttribute('r',ch.r+10);hit.setAttribute('fill','transparent');
+
+  g.appendChild(fr);g.appendChild(gr);g.appendChild(c);g.appendChild(t);g.appendChild(hit);
+  nodesLayer.appendChild(g);
+});
+
+// ══════════════════════════════════
+// HOLD SYSTEM
+// ══════════════════════════════════
+const HOLD_MS=600;
+const CIRC=2*Math.PI*28;
+let holdTimer=null,holdRAF=null,holdFired=false,pressedId=null,holdStart=0;
+const holdRingEl=document.getElementById('hold-ring');
+const holdProg=document.getElementById('hold-prog');
+
+function startHold(id){
+  cancelHold();
+  pressedId=id;holdFired=false;holdStart=Date.now();
+  const svg=document.getElementById('cof');
+  const wrap=document.getElementById('canvas-wrap');
+  const ch=NODE_MAP[id];
+  const sr=svg.getBoundingClientRect(),wr=wrap.getBoundingClientRect();
+  const sx=sr.width/600,sy=sr.height/600;
+  holdRingEl.style.display='block';
+  holdRingEl.style.left=(sr.left-wr.left+(ch.x+300)*sx)+'px';
+  holdRingEl.style.top=(sr.top-wr.top+(ch.y+300)*sy)+'px';
+  holdProg.style.strokeDashoffset=CIRC;
+  document.querySelector(`[data-id="${id}"]`)?.classList.add('pressing');
+  (function tick(){
+    const pct=Math.min((Date.now()-holdStart)/HOLD_MS,1);
+    holdProg.style.strokeDashoffset=CIRC*(1-pct);
+    if(pct<1)holdRAF=requestAnimationFrame(tick);
+  })();
+  holdTimer=setTimeout(()=>{
+    holdFired=true;
+    const sid=pressedId;
+    cancelHold();
+    openSheet(sid);
+  },HOLD_MS);
+}
+function cancelHold(){
+  clearTimeout(holdTimer);holdTimer=null;
+  cancelAnimationFrame(holdRAF);holdRAF=null;
+  holdRingEl.style.display='none';
+  if(pressedId){document.querySelector(`[data-id="${pressedId}"]`)?.classList.remove('pressing');pressedId=null;}
+}
+
+// ── events on each node
+document.querySelectorAll('.chord-node').forEach(el=>{
+  el.addEventListener('pointerdown',e=>{
+    e.preventDefault();
+    holdFired=false;
+    startHold(el.getAttribute('data-id'));
+  },{passive:false});
+  el.addEventListener('keydown',e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();handleTap(el.getAttribute('data-id'));}
+  });
+});
+document.addEventListener('pointerup',()=>{
+  if(!pressedId)return;
+  const id=pressedId;
+  if(!holdFired)handleTap(id);
+  cancelHold();holdFired=false;
+});
+document.addEventListener('pointercancel',()=>{cancelHold();holdFired=false;});
+
+// ══════════════════════════════════
+// TAP HANDLER
+// ══════════════════════════════════
+let activeId=null;
+function handleTap(id){
+  const ch=NODE_MAP[id];if(!ch)return;
+  playChord(ch.root,ch.type);
+  activeId=id;
+  const sug=RELS[id]||[];
+  // update info bar
+  document.getElementById('chord-name').textContent=ch.label+' '+TYPE_LABEL[ch.type];
+  document.getElementById('chord-name').style.color=TYPE_COLOR[ch.type];
+  document.getElementById('next-chords').textContent=sug.length?'→ '+sug.slice(0,5).map(i=>NODE_MAP[i]?.label||i).join(' · '):'';
+  // update visuals
+  document.querySelectorAll('.chord-node').forEach(n=>{
+    const nid=n.getAttribute('data-id');
+    const glow=n.querySelector('.glow-ring');
+    n.classList.remove('active','suggested','dimmed');
+    if(nid===id){n.classList.add('active');glow?.setAttribute('opacity','0.85');}
+    else if(sug.includes(nid)){n.classList.add('suggested');glow?.setAttribute('opacity','0.5');}
+    else{n.classList.add('dimmed');glow?.setAttribute('opacity','0');}
+  });
+  // draw lines
+  linesLayer.innerHTML='';
+  const from=NODE_MAP[id];
+  sug.forEach(tid=>{
+    const to=NODE_MAP[tid];if(!to)return;
+    const mx=(from.x+to.x)/2,my=(from.y+to.y)/2;
+    const dx=to.x-from.x,dy=to.y-from.y;
+    const path=document.createElementNS(svgNS,'path');
+    path.setAttribute('d',`M${from.x},${from.y} Q${mx-dy*0.18},${my+dx*0.18} ${to.x},${to.y}`);
+    path.setAttribute('fill','none');
+    path.setAttribute('stroke',TYPE_COLOR[to.type]);
+    path.setAttribute('stroke-width','1');
+    path.setAttribute('stroke-opacity','0.35');
+    path.setAttribute('stroke-dasharray','3 3');
+    path.setAttribute('marker-end','url(#arr)');
+    linesLayer.appendChild(path);
+  });
+}
+
+// ══════════════════════════════════
+// BOTTOM SHEET
+// ══════════════════════════════════
+let sheetChordId=null,sheetLevel=1,sheetVarIdx=null,sheetTab='guitar';
+const overlay=document.getElementById('sheet-overlay');
+const sheet=document.getElementById('sheet');
+const sheetScroll=document.getElementById('sheet-scroll');
+
+function openSheet(id,level=1,varIdx=null){
+  sheetChordId=id;sheetLevel=level;sheetVarIdx=varIdx;
+  const ch=NODE_MAP[id];if(!ch)return;
+  document.getElementById('sheet-chord-name').textContent=ch.label;
+  const badge=document.getElementById('sheet-type-badge');
+  badge.textContent=TYPE_LABEL[ch.type];
+  badge.className='sheet-type-badge '+TYPE_BADGE[ch.type];
+  overlay.classList.add('open');
+  overlay.setAttribute('aria-hidden','false');
+  renderBreadcrumb();
+  renderSheetBody();
+  document.getElementById('sheet-close').focus();
+}
+function closeSheet(){
+  overlay.classList.remove('open');
+  overlay.setAttribute('aria-hidden','true');
+  sheetChordId=null;
+}
+document.getElementById('sheet-close').addEventListener('click',closeSheet);
+overlay.addEventListener('pointerdown',e=>{if(e.target===overlay)closeSheet();});
+
+// tab buttons
+document.querySelectorAll('.tab-btn').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    sheetTab=btn.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach(b=>{
+      b.setAttribute('aria-selected','false');
+    });
+    btn.setAttribute('aria-selected','true');
+    const tabPanel=document.getElementById('sheet-scroll');
+    tabPanel.setAttribute('aria-labelledby','tab-'+sheetTab);
+    renderSheetBody();
+  });
+  btn.addEventListener('keydown',e=>{
+    const tabs=[...document.querySelectorAll('.tab-btn')];
+    const idx=tabs.indexOf(btn);
+    if(e.key==='ArrowRight'&&tabs[idx+1]){tabs[idx+1].click();tabs[idx+1].focus();}
+    if(e.key==='ArrowLeft'&&tabs[idx-1]){tabs[idx-1].click();tabs[idx-1].focus();}
+  });
+});
+
+// trap focus in sheet when open
+overlay.addEventListener('keydown',e=>{
+  if(e.key==='Escape')closeSheet();
+});
+
+function renderBreadcrumb(){
+  const bc=document.getElementById('sheet-breadcrumb');
+  if(sheetLevel===1){bc.innerHTML='';return;}
+  const data=CHORD_DB[sheetChordId];
+  const items=sheetTab==='guitar'?data?.guitar:data?.piano;
+  const varName=items?.[sheetVarIdx]?.name||'';
+  bc.innerHTML=`<button onclick="openSheet('${sheetChordId}',1,null)" aria-label="Back to all ${NODE_MAP[sheetChordId]?.label} shapes">← All shapes</button> / ${varName}`;
+}
+
+function renderSheetBody(){
+  if(!sheetChordId)return;
+  const data=CHORD_DB[sheetChordId];
+  if(!data){sheetScroll.innerHTML='<p style="color:var(--muted);font-size:14px;padding:20px;text-align:center">No shapes available yet</p>';return;}
+  sheetLevel===1?renderLevel1(data):renderLevel2(data);
+  sheetScroll.scrollTop=0;
+}
+
+function renderLevel1(data){
+  const items=sheetTab==='guitar'?data.guitar:data.piano;
+  if(!items||!items.length){sheetScroll.innerHTML='<p style="color:var(--muted);font-size:14px;padding:20px;text-align:center">No shapes available</p>';return;}
+
+  let html=`<p class="section-label">Most common — hold any card to see all variations</p>`;
+  // Featured (first card) full width
+  const feat=items[0];
+  html+=`<div class="chord-card featured" style="display:flex;align-items:center;gap:14px;margin-bottom:12px;padding:16px 14px;"
+    role="button" tabindex="0"
+    aria-label="${feat.name} — hold for all variations"
+    data-var-idx="0">
+    <div style="flex-shrink:0" aria-hidden="true">${sheetTab==='guitar'?renderGuitar(feat,true):renderPiano(feat,true)}</div>
+    <div>
+      <div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:3px">${feat.name}</div>
+      <div style="font-size:10px;font-weight:500;letter-spacing:0.08em;color:var(--accent);text-transform:uppercase">Most popular</div>
+      <div class="hold-hint" style="text-align:left;margin-top:6px">Hold to see variations →</div>
+    </div>
+  </div>`;
+
+  if(items.length>1){
+    html+=`<p class="section-label" style="margin-top:4px">More shapes</p>`;
+    html+=`<div class="cards-grid">`;
+    items.slice(1).forEach((v,i)=>{
+      html+=`<div class="chord-card" role="button" tabindex="0"
+        aria-label="${v.name} — hold for all variations"
+        data-var-idx="${i+1}">
+        <div class="card-name">${v.name}</div>
+        <div aria-hidden="true">${sheetTab==='guitar'?renderGuitar(v,false):renderPiano(v,false)}</div>
+        <div class="hold-hint">Hold for more →</div>
+      </div>`;
+    });
+    html+=`</div>`;
+  }
+  sheetScroll.innerHTML=html;
+  attachCardHold();
+}
+
+function renderLevel2(data){
+  const items=sheetTab==='guitar'?data.guitar:data.piano;
+  let html=`<p class="section-label">All variations — hold any card to go back</p>`;
+  html+=`<div class="cards-grid">`;
+  items.forEach((v,i)=>{
+    const isSel=i===sheetVarIdx;
+    html+=`<div class="chord-card${isSel?' selected':''}" role="button" tabindex="0"
+      aria-label="${v.name}${isSel?' — currently selected':''}"
+      data-back="1">
+      <div class="card-name">${v.name}${isSel?' ✓':''}</div>
+      <div aria-hidden="true">${sheetTab==='guitar'?renderGuitar(v,false):renderPiano(v,false)}</div>
+      <div class="back-hint">Hold to go back</div>
+    </div>`;
+  });
+  html+=`</div>`;
+  sheetScroll.innerHTML=html;
+  sheetScroll.querySelectorAll('.chord-card').forEach(card=>{
+    let ht=null;
+    card.addEventListener('pointerdown',()=>{ht=setTimeout(()=>openSheet(sheetChordId,1,null),600);});
+    card.addEventListener('pointerup',()=>clearTimeout(ht));
+    card.addEventListener('pointercancel',()=>clearTimeout(ht));
+    card.addEventListener('keydown',e=>{if(e.key==='Enter')openSheet(sheetChordId,1,null);});
+  });
+}
+
+function attachCardHold(){
+  sheetScroll.querySelectorAll('.chord-card').forEach(card=>{
+    const idx=parseInt(card.getAttribute('data-var-idx'));
+    let ht=null;
+    card.addEventListener('pointerdown',()=>{ht=setTimeout(()=>openSheet(sheetChordId,2,idx),600);});
+    card.addEventListener('pointerup',()=>clearTimeout(ht));
+    card.addEventListener('pointercancel',()=>clearTimeout(ht));
+    card.addEventListener('keydown',e=>{if(e.key==='Enter')openSheet(sheetChordId,2,idx);});
+  });
+}
+
+// ══════════════════════════════════
+// GUITAR SVG RENDERER
+// ══════════════════════════════════
+function renderGuitar(v,large){
+  const{frets,barre}=v;
+  const ss=large?13:11; // string spacing
+  const fs=large?16:14; // fret spacing
+  const ml=large?18:16,mt=large?18:16;
+  const W=large?96:82,H=large?100:88;
+  const used=frets.filter(f=>f>0);
+  let start=0;
+  if(barre)start=barre.fret-1;
+  else if(used.length)start=Math.max(0,Math.min(...used)-1);
+  const showNut=start===0;
+  let s=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">`;
+  if(start>0)s+=`<text x="${ml-3}" y="${mt+5}" font-size="7" fill="rgba(255,255,255,0.4)" font-family="DM Mono,monospace" text-anchor="end">${start+1}fr</text>`;
+  // frets
+  for(let f=0;f<=5;f++){
+    const y=mt+f*fs;
+    s+=`<line x1="${ml}" y1="${y}" x2="${ml+5*ss}" y2="${y}" stroke="${showNut&&f===0?'rgba(255,255,255,0.7)':'rgba(255,255,255,0.15)'}" stroke-width="${showNut&&f===0?2.5:0.8}"/>`;
+  }
+  // strings
+  for(let i=0;i<6;i++){
+    const x=ml+i*ss;
+    s+=`<line x1="${x}" y1="${mt}" x2="${x}" y2="${mt+5*fs}" stroke="rgba(255,255,255,0.2)" stroke-width="0.7"/>`;
+  }
+  // barre bar
+  if(barre){
+    const bf=barre.fret-start;
+    const y=mt+(bf-0.5)*fs;
+    s+=`<line x1="${ml+barre.from*ss}" y1="${y}" x2="${ml+barre.to*ss}" y2="${y}" stroke="rgba(167,139,250,0.8)" stroke-width="${large?7:6}" stroke-linecap="round"/>`;
+  }
+  // dots
+  frets.forEach((fret,si)=>{
+    const x=ml+si*ss;
+    if(fret===-1){
+      s+=`<text x="${x}" y="${mt-5}" text-anchor="middle" font-size="${large?8:7}" fill="rgba(255,255,255,0.3)" font-family="sans-serif">✕</text>`;
+    }else if(fret===0){
+      s+=`<circle cx="${x}" cy="${mt-6}" r="${large?3.5:3}" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="0.8"/>`;
+    }else{
+      const rf=fret-start;
+      const y=mt+(rf-0.5)*fs;
+      s+=`<circle cx="${x}" cy="${y}" r="${large?4.5:4}" fill="rgba(167,139,250,0.9)"/>`;
+    }
+  });
+  s+=`</svg>`;
+  return s;
+}
+
+// ══════════════════════════════════
+// PIANO SVG RENDERER
+// ══════════════════════════════════
+const NALIAS={'Db':'C#','Eb':'D#','Gb':'F#','Ab':'G#','Bb':'A#','Cb':'B'};
+const BLACKS=new Set(['C#','D#','F#','G#','A#']);
+function normalizeNote(n){return NALIAS[n]||n;}
+
+function renderPiano(v,large){
+  const W=large?108:92,H=large?62:54;
+  const ww=large?11:9,wh=large?44:38,bw=large?6.5:5.5,bh=large?27:23;
+  const active=new Set(v.notes.map(normalizeNote));
+  const whites=['C','D','E','F','G','A','B','C','D','E','F','G','A','B'];
+  const ox=(W-whites.length*ww)/2;
+  let s=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">`;
+  // white keys
+  whites.forEach((n,i)=>{
+    const x=ox+i*ww;const ia=active.has(n);
+    s+=`<rect x="${x+0.5}" y="6" width="${ww-1}" height="${wh}" rx="2" fill="${ia?'rgba(167,139,250,0.9)':'rgba(255,255,255,0.1)'}" stroke="rgba(255,255,255,0.1)" stroke-width="0.5"/>`;
+    if(ia)s+=`<circle cx="${x+ww/2}" cy="${6+wh-7}" r="${large?2.5:2}" fill="rgba(0,0,0,0.5)"/>`;
+  });
+  // black keys
+  const bps=[{n:'C#',a:0},{n:'D#',a:1},{n:'F#',a:3},{n:'G#',a:4},{n:'A#',a:5},{n:'C#',a:7},{n:'D#',a:8},{n:'F#',a:10},{n:'G#',a:11},{n:'A#',a:12}];
+  bps.forEach(({n,a})=>{
+    const x=ox+a*ww+ww-bw/2;const ia=active.has(n);
+    s+=`<rect x="${x}" y="6" width="${bw}" height="${bh}" rx="1" fill="${ia?'rgba(167,139,250,0.9)':'rgba(10,10,16,0.95)'}" stroke="rgba(255,255,255,0.08)" stroke-width="0.5"/>`;
+  });
+  // note label
+  const noteStr=v.notes.join(' – ');
+  s+=`<text x="${W/2}" y="${H-1}" text-anchor="middle" font-size="${large?6:5}" fill="rgba(255,255,255,0.35)" font-family="DM Mono,monospace">${noteStr}</text>`;
+  s+=`</svg>`;
+  return s;
+}
+
+// ══════════════════════════════════
+// INIT
+// ══════════════════════════════════
+setTimeout(()=>{
+  const sug=RELS['C']||[];
+  document.getElementById('chord-name').textContent='C Major';
+  document.getElementById('chord-name').style.color=TYPE_COLOR['major'];
+  document.getElementById('next-chords').textContent='→ '+sug.slice(0,5).map(i=>NODE_MAP[i]?.label||i).join(' · ');
+  document.querySelectorAll('.chord-node').forEach(n=>{
+    const id=n.getAttribute('data-id');
+    const glow=n.querySelector('.glow-ring');
+    n.classList.remove('active','suggested','dimmed');
+    if(id==='C'){n.classList.add('active');glow?.setAttribute('opacity','0.85');}
+    else if(sug.includes(id)){n.classList.add('suggested');glow?.setAttribute('opacity','0.5');}
+    else{n.classList.add('dimmed');glow?.setAttribute('opacity','0');}
+  });
+  activeId='C';
+},200);
+</script>
+</body>
+</html>
